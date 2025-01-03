@@ -798,28 +798,49 @@ func (n *NamespacedMerkleTree) parrellelComputeRoot(start, end int) ([]byte, err
 }
 
 func (n *NamespacedMerkleTree) getNextLevel(lastLevel [][]byte) ([][]byte, error) {
-	nextLevel := make([][]byte, 0)
+	nextLevelLen := 0
+	if len(lastLevel)%2 == 0 {
+		nextLevelLen = len(lastLevel) / 2
+	} else {
+		nextLevelLen = len(lastLevel)/2 + 1
+	}
+	nextLevel := make([][]byte, nextLevelLen)
+	pool := NewGoroutinePool(runtime.NumCPU(), len(lastLevel)/2)
 	for i := 0; i < len(lastLevel); {
 		leafHash := make([]byte, len(lastLevel[i]))
 		copy(leafHash, lastLevel[i])
 		if len(lastLevel) == 1 {
 			return [][]byte{leafHash}, nil
 		}
+
+		nextLevelHashIndex := (i+2)/2 - 1
 		if i+1 >= len(lastLevel) {
-			nextLevel = append(nextLevel, leafHash)
-			lastLevel = nextLevel
-			return nextLevel, nil
+			//nextLevel = append(nextLevel, leafHash)
+			nextLevel[nextLevelHashIndex] = leafHash
+			break
+			//return nextLevel, nil
 		}
-		rightHash := make([]byte, len(lastLevel[i+1]))
-		copy(rightHash, lastLevel[i+1])
-		hash, err := n.treeHasher.HashNode(leafHash, rightHash)
-		if err != nil { // this error should never happen since leaves are added through the Push method, during which leaves formats are validated and their namespace IDs are checked to be sequential.
-			return nil, fmt.Errorf("failed to compute subtree root [%d, %d): %w", leafHash, rightHash, err)
+		j := i
+		fun := func() {
+			n.computeHash(leafHash, &nextLevel, j, lastLevel, nextLevelHashIndex)
 		}
-		nextLevel = append(nextLevel, hash)
+		pool.Submit(&fun, nextLevelHashIndex)
 		i += 2
 	}
+	pool.Wait()
 	return nextLevel, nil
+}
+
+func (n *NamespacedMerkleTree) computeHash(leafHash []byte, nextLevel *[][]byte, index int, lastLevel [][]byte, nextLevelHashIndex int) {
+	hasher := NewNmtHasher(n.hashBuilder(), n.NamespaceSize(), n.IgnoreMaxNamespace())
+
+	rightHash := make([]byte, len(lastLevel[index+1]))
+	copy(rightHash, lastLevel[index+1])
+	hash, err := hasher.HashNode(leafHash, rightHash)
+	if err != nil { // this error should never happen since leaves are added through the Push method, during which leaves formats are validated and their namespace IDs are checked to be sequential.
+		panic(fmt.Sprintf("nmt compute hash failed %s \n", err.Error()))
+	}
+	(*nextLevel)[nextLevelHashIndex] = hash
 }
 
 // getSplitPoint returns the largest power of 2 less than the length.
