@@ -563,7 +563,7 @@ func (n *NamespacedMerkleTree) pushLeaf(data []byte, index int, minId *atomic.Ui
 
 }
 
-func (n *NamespacedMerkleTree) PushAll(namespaceIds []uint64, txs [][]byte) error {
+func (n *NamespacedMerkleTree) PushAll(namespaceIds []uint64, txs [][]byte, configTaskNum ...int) error {
 	t0 := time.Now()
 	if len(namespaceIds) != len(txs) {
 		return fmt.Errorf("Unexpected data len")
@@ -574,7 +574,12 @@ func (n *NamespacedMerkleTree) PushAll(namespaceIds []uint64, txs [][]byte) erro
 	var minId = &atomic.Uint64{}
 	var maxId = &atomic.Uint64{}
 
-	pool := NewGoroutinePool(runtime.NumCPU(), len(namespaceIds))
+	tasksNum := runtime.NumCPU()
+	if configTaskNum != nil && configTaskNum[0] > 0 {
+		tasksNum = configTaskNum[0]
+	}
+
+	pool := NewGoroutinePool(tasksNum, len(namespaceIds))
 	t1 := time.Now()
 	for i := 0; i < len(namespaceIds); i++ {
 		j := i
@@ -672,9 +677,9 @@ func (n *NamespacedMerkleTree) Root() ([]byte, error) {
 	return n.rawRoot, nil
 }
 
-func (n *NamespacedMerkleTree) ParelleComputeRoot() ([]byte, error) {
+func (n *NamespacedMerkleTree) ParelleComputeRoot(taskNum ...int) ([]byte, error) {
 	if n.rawRoot == nil {
-		res, err := n.parrellelComputeRoot(0, n.Size())
+		res, err := n.parrellelComputeRoot(0, n.Size(), taskNum...)
 		if err != nil {
 			return nil, err // this should never happen since leaves are validated in the Push method
 		}
@@ -765,7 +770,7 @@ func (n *NamespacedMerkleTree) computeRoot(start, end int) ([]byte, error) {
 // computeRoot calculates the namespace Merkle root for a tree/sub-tree that
 // encompasses the leaves within the range of [start, end).
 // Any errors returned by this method are irrecoverable and indicate an illegal state of the tree (n).
-func (n *NamespacedMerkleTree) parrellelComputeRoot(start, end int) ([]byte, error) {
+func (n *NamespacedMerkleTree) parrellelComputeRoot(start, end int, taskNum ...int) ([]byte, error) {
 	// in computeRoot, start may be equal to end which indicates an empty tree hence empty root.
 	// Due to this, we need to perform custom range check instead of using validateRange() in which start=end is considered invalid.
 	if start < 0 || start > end || end > n.Size() {
@@ -788,7 +793,7 @@ func (n *NamespacedMerkleTree) parrellelComputeRoot(start, end int) ([]byte, err
 			}
 			return hash, nil
 		default:
-			nextLevel, err := n.getNextLevel(lastLevel)
+			nextLevel, err := n.getNextLevel(lastLevel, taskNum...)
 			if err != nil {
 				return nil, err
 			}
@@ -797,7 +802,7 @@ func (n *NamespacedMerkleTree) parrellelComputeRoot(start, end int) ([]byte, err
 	}
 }
 
-func (n *NamespacedMerkleTree) getNextLevel(lastLevel [][]byte) ([][]byte, error) {
+func (n *NamespacedMerkleTree) getNextLevel(lastLevel [][]byte, configTaskNum ...int) ([][]byte, error) {
 	nextLevelLen := 0
 	if len(lastLevel)%2 == 0 {
 		nextLevelLen = len(lastLevel) / 2
@@ -805,7 +810,11 @@ func (n *NamespacedMerkleTree) getNextLevel(lastLevel [][]byte) ([][]byte, error
 		nextLevelLen = len(lastLevel)/2 + 1
 	}
 	nextLevel := make([][]byte, nextLevelLen)
-	pool := NewGoroutinePool(runtime.NumCPU(), len(lastLevel)/2)
+	tasksNum := runtime.NumCPU()
+	if configTaskNum != nil && configTaskNum[0] > 0 {
+		tasksNum = configTaskNum[0]
+	}
+	pool := NewGoroutinePool(tasksNum, len(lastLevel)/2)
 	for i := 0; i < len(lastLevel); {
 		leafHash := make([]byte, len(lastLevel[i]))
 		copy(leafHash, lastLevel[i])
