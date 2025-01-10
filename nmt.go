@@ -575,7 +575,7 @@ func (n *NamespacedMerkleTree) PushAll(namespaceIds []uint64, txs [][]byte, conf
 	var maxId = &atomic.Uint64{}
 
 	tasksNum := runtime.NumCPU()
-	if configTaskNum != nil && configTaskNum[0] > 0 {
+	if len(configTaskNum) > 0 && configTaskNum[0] > 0 {
 		tasksNum = configTaskNum[0]
 	}
 
@@ -811,7 +811,7 @@ func (n *NamespacedMerkleTree) getNextLevel(lastLevel [][]byte, configTaskNum ..
 	}
 	nextLevel := make([][]byte, nextLevelLen)
 	tasksNum := runtime.NumCPU()
-	if configTaskNum != nil && configTaskNum[0] > 0 {
+	if len(configTaskNum) > 0 && configTaskNum[0] > 0 {
 		tasksNum = configTaskNum[0]
 	}
 	pool := NewGoroutinePool(tasksNum, len(lastLevel)/2)
