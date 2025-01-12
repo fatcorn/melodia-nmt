@@ -9,13 +9,10 @@ import (
 	"hash"
 	"math/bits"
 
-	"crypto/sha256"
 	"encoding/binary"
 	"github.com/celestiaorg/nmt/namespace"
 	"runtime"
-	"sync"
 	"sync/atomic"
-	"time"
 )
 
 const (
@@ -564,9 +561,8 @@ func (n *NamespacedMerkleTree) pushLeaf(data []byte, index int, minId *atomic.Ui
 }
 
 func (n *NamespacedMerkleTree) PushAll(namespaceIds []uint64, txs [][]byte, configTaskNum ...int) error {
-	t0 := time.Now()
 	if len(namespaceIds) != len(txs) {
-		return fmt.Errorf("Unexpected data len")
+		return fmt.Errorf("unexpected data len")
 	}
 
 	n.leafHashes = make([][]byte, len(namespaceIds))
@@ -580,7 +576,6 @@ func (n *NamespacedMerkleTree) PushAll(namespaceIds []uint64, txs [][]byte, conf
 	}
 
 	pool := NewGoroutinePool(tasksNum, len(namespaceIds))
-	t1 := time.Now()
 	for i := 0; i < len(namespaceIds); i++ {
 		j := i
 		fun := func() {
@@ -591,73 +586,11 @@ func (n *NamespacedMerkleTree) PushAll(namespaceIds []uint64, txs [][]byte, conf
 			j,
 		)
 	}
-	t2 := time.Now()
 	n.rawRoot = nil
-	//wg.Wait()
 	pool.Wait()
-	//pool.Close()
 	n.updateMinMaxID(binary.LittleEndian.AppendUint64([]byte{}, minId.Load()))
 	n.updateMinMaxID(binary.LittleEndian.AppendUint64([]byte{}, maxId.Load()))
 
-	fmt.Printf("build obj %v,submit tasks %v, wait %v\n", t1.Sub(t0).String(), t2.Sub(t1).String(), time.Now().Sub(t2).String())
-	return nil
-}
-
-// JustPush adds a namespaced data to the tree. The first `n.NamespaceSize()` bytes
-// of namespacedData is treated as its namespace ID. Push returns an error if
-// the namespaced data is not namespace-prefixed (i.e., its size is smaller than
-// the tree's NamespaceSize), or if it is not pushed in ascending order based on
-// the namespace ID compared to the previously inserted data (i.e., it is not
-// lexicographically sorted by namespace ID).
-func (n *NamespacedMerkleTree) JustPush(namespacedData namespace.PrefixedData) error {
-	nID, err := n.validateAndExtractNamespace(namespacedData)
-	if err != nil {
-		return err
-	}
-
-	// compute the leaf hash
-	//res, err := n.treeHasher.HashLeaf(namespacedData)
-	//if err != nil {
-	//	return err
-	//}
-
-	// update relevant "caches":
-	n.leaves = append(n.leaves, namespacedData)
-	//n.leafHashes = append(n.leafHashes, res)
-	n.updateNamespaceRanges()
-	n.updateMinMaxID(nID)
-	n.rawRoot = nil
-	return nil
-}
-
-func (n *NamespacedMerkleTree) ParellelHash() error {
-	wg := sync.WaitGroup{}
-	n.leafHashes = make([][]byte, len(n.leaves))
-	for i, leave := range n.leaves {
-		wg.Add(1)
-		go func(i int, leave []byte) {
-			defer wg.Done()
-			hasher := sha256.New()
-			nID := leave[:n.NamespaceSize()]
-			resLen := int(2*n.NamespaceSize()) + hasher.Size()
-			minMaxNIDs := make([]byte, 0, resLen)
-			minMaxNIDs = append(minMaxNIDs, nID...) // nID
-			minMaxNIDs = append(minMaxNIDs, nID...) // nID || nID
-
-			// add LeafPrefix to the ndata
-			leafPrefixedNData := make([]byte, 0, len(leave)+1)
-			leafPrefixedNData = append(leafPrefixedNData, LeafPrefix)
-			leafPrefixedNData = append(leafPrefixedNData, leave...)
-			hasher.Write(leafPrefixedNData)
-
-			// compute h(LeafPrefix || ndata) and append it to the minMaxNIDs
-			nameSpacedHash := hasher.Sum(minMaxNIDs)
-
-			//hash := hasher.Sum(leave)
-			n.leafHashes[i] = nameSpacedHash
-		}(i, leave)
-	}
-	wg.Wait()
 	return nil
 }
 
@@ -677,9 +610,13 @@ func (n *NamespacedMerkleTree) Root() ([]byte, error) {
 	return n.rawRoot, nil
 }
 
-func (n *NamespacedMerkleTree) ParelleComputeRoot(taskNum ...int) ([]byte, error) {
+// ParallelComputeRoot parallel calculates the namespaced Merkle Tree's root based on the data that has
+// been added through the use of the Push method. the returned byte slice is of
+// size 2* n.NamespaceSize + the underlying hash output size, and should be
+// parsed as minND || maxNID || hash
+func (n *NamespacedMerkleTree) ParallelComputeRoot(taskNum ...int) ([]byte, error) {
 	if n.rawRoot == nil {
-		res, err := n.parrellelComputeRoot(0, n.Size(), taskNum...)
+		res, err := n.parallelComputeRoot(0, n.Size(), taskNum...)
 		if err != nil {
 			return nil, err // this should never happen since leaves are validated in the Push method
 		}
@@ -767,10 +704,10 @@ func (n *NamespacedMerkleTree) computeRoot(start, end int) ([]byte, error) {
 	}
 }
 
-// computeRoot calculates the namespace Merkle root for a tree/sub-tree that
+// parallelComputeRoot parallel calculates the namespace Merkle root for a tree/sub-tree that
 // encompasses the leaves within the range of [start, end).
 // Any errors returned by this method are irrecoverable and indicate an illegal state of the tree (n).
-func (n *NamespacedMerkleTree) parrellelComputeRoot(start, end int, taskNum ...int) ([]byte, error) {
+func (n *NamespacedMerkleTree) parallelComputeRoot(start, end int, taskNum ...int) ([]byte, error) {
 	// in computeRoot, start may be equal to end which indicates an empty tree hence empty root.
 	// Due to this, we need to perform custom range check instead of using validateRange() in which start=end is considered invalid.
 	if start < 0 || start > end || end > n.Size() {
@@ -802,6 +739,7 @@ func (n *NamespacedMerkleTree) parrellelComputeRoot(start, end int, taskNum ...i
 	}
 }
 
+// getNextLevel parallel get the nmt next level leaf nodes
 func (n *NamespacedMerkleTree) getNextLevel(lastLevel [][]byte, configTaskNum ...int) ([][]byte, error) {
 	nextLevelLen := 0
 	if len(lastLevel)%2 == 0 {
@@ -824,10 +762,8 @@ func (n *NamespacedMerkleTree) getNextLevel(lastLevel [][]byte, configTaskNum ..
 
 		nextLevelHashIndex := (i+2)/2 - 1
 		if i+1 >= len(lastLevel) {
-			//nextLevel = append(nextLevel, leafHash)
 			nextLevel[nextLevelHashIndex] = leafHash
 			break
-			//return nextLevel, nil
 		}
 		j := i
 		fun := func() {
