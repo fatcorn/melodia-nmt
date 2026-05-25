@@ -1,12 +1,12 @@
 module github.com/celestiaorg/nmt
 
-go 1.21
+go 1.23
 
 require (
 	github.com/gogo/protobuf v1.3.2
 	github.com/google/gofuzz v1.2.0
 	github.com/stretchr/testify v1.8.1
-	github.com/tidwall/gjson v1.14.4
+	github.com/tidwall/gjson v1.19.0
 )
 
 require (
